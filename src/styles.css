@@ -2091,3 +2091,196 @@ textarea {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
   white-space: nowrap;
 }
+
+
+/* ================= V3 Coach Brainless Daily Flow Styles ================= */
+.coach-hero-card {
+  background: linear-gradient(155deg, #ffffff 0%, #f0fdf4 100%);
+  border-radius: var(--radius-xl);
+  padding: 16px;
+  border: 1px solid #d1fae5;
+  box-shadow: var(--shadow-card);
+}
+
+.coach-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.cycle-phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mode-toggle-mini {
+  display: inline-flex;
+  background: #eef2f6;
+  padding: 2px;
+  border-radius: 999px;
+}
+
+.mode-toggle-mini button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ios-sub);
+  cursor: pointer;
+}
+
+.mode-toggle-mini button.active {
+  background: #111827;
+  color: #ffffff;
+}
+
+.coach-day-headline {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ios-text);
+  line-height: 1.3;
+}
+
+.coach-day-why {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #374151;
+  line-height: 1.45;
+}
+
+.coach-prog-row {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.coach-prog-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.coach-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #059669);
+  transition: width 0.25s ease;
+}
+
+.coach-prog-txt {
+  font-size: 12px;
+  color: var(--ios-sub);
+  flex-shrink: 0;
+}
+
+.coach-prog-txt strong {
+  color: #047857;
+}
+
+.coach-live-pills {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coach-live-pills span {
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #e5e7eb;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #374151;
+}
+
+.tl-how-btn.swap {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.wakeup-inline-weight {
+  display: flex;
+  gap: 6px;
+  padding: 0 13px 12px 51px;
+}
+
+.wakeup-inline-weight input {
+  flex: 1;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid #bae6fd;
+  background: #f0f9ff;
+  font-size: 16px;
+}
+
+.wakeup-unit-btn {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wakeup-save-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: none;
+  background: #0284c7;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.week-12-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.week-num-btn {
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ios-text);
+  cursor: pointer;
+}
+
+.week-num-btn.active {
+  background: var(--ios-green);
+  border-color: var(--ios-green);
+  color: #ffffff;
+}
+
+.formula-reason-card.active-phase-card {
+  border: 1.5px solid var(--ios-green);
+  background: #f0fdf4;
+}

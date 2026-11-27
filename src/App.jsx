@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Calendar, Utensils, Scale, BarChart3, Smartphone } from 'lucide-react';
+import { CheckSquare, Utensils, Scale, BarChart3, Smartphone } from 'lucide-react';
 import {
   formatCurrentHHMM,
   getMondayOfDate,
   toDateStr
 } from './utils/dateUtils';
+import { buildFullWeekChecklist, getPhaseByWeekNum } from './utils/planEngine';
 import {
   ensureWeekData,
   getDietForDate,
@@ -21,7 +22,7 @@ import InstallGuideModal from './components/InstallGuideModal';
 
 export default function App() {
   const [appState, setAppState] = useState(() => loadAppState());
-  const [activeTab, setActiveTab] = useState('schedule'); // 'schedule' | 'diet' | 'weight' | 'export'
+  const [activeTab, setActiveTab] = useState('schedule');
   const [selectedDate, setSelectedDate] = useState(() => toDateStr());
   const [hoverDropDayKey, setHoverDropDayKey] = useState(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
@@ -36,7 +37,6 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToastMsg(''), 2200);
   }, []);
 
-  // Materialize week when switching selectedDate across weeks
   useEffect(() => {
     setAppState((prev) => {
       if (prev.weeks && prev.weeks[selectedMonday]) return prev;
@@ -65,11 +65,97 @@ export default function App() {
         weeks: {
           ...(prev.weeks || {}),
           [selectedMonday]: {
+            ...(prev.weeks?.[selectedMonday] || {}),
             monday: selectedMonday,
             days: nextDays
           }
         }
       }));
+    },
+    [selectedMonday]
+  );
+
+  // Auto-sync water, beef, eggs, veggies, and meal journal when checking/unchecking daily steps!
+  const handleToggleStepEffects = useCallback((dateStr, card, isNowCompleted) => {
+    const sign = isNowCompleted ? 1 : -1;
+    const hasWater = Number(card.waterMl) > 0;
+    const af = card.autoFood;
+
+    if (!hasWater && !af) return;
+
+    setAppState((prev) => {
+      const curDiet = getDietForDate(prev, dateStr);
+      const phase = getPhaseByWeekNum(prev.cycleWeek || 1);
+      const nextDiet = {
+        ...curDiet,
+        waterGoalMl: phase.waterTargetMl || 2300,
+        meals: { ...curDiet.meals }
+      };
+
+      if (hasWater) {
+        nextDiet.waterMl = Math.max(
+          0,
+          (Number(curDiet.waterMl) || 0) + sign * Number(card.waterMl)
+        );
+      }
+
+      if (af) {
+        if (af.beef) {
+          nextDiet.beefPortions = Math.max(
+            0,
+            +((Number(curDiet.beefPortions) || 0) + sign * af.beef).toFixed(1)
+          );
+        }
+        if (af.eggs) {
+          nextDiet.eggsCount = Math.max(
+            0,
+            +((Number(curDiet.eggsCount) || 0) + sign * af.eggs).toFixed(1)
+          );
+        }
+        if (af.veg) {
+          nextDiet.vegPortions = Math.max(
+            0,
+            +((Number(curDiet.vegPortions) || 0) + sign * af.veg).toFixed(1)
+          );
+        }
+        if (af.slot && isNowCompleted) {
+          const cleanMealText = (card.title || '').replace(/^(早餐|午餐|练后晚餐|晚餐)：/, '');
+          nextDiet.meals[af.slot] = cleanMealText;
+        }
+      }
+
+      return {
+        ...prev,
+        dietLogs: {
+          ...(prev.dietLogs || {}),
+          [dateStr]: nextDiet
+        }
+      };
+    });
+  }, []);
+
+  const handleChangeCycleSettings = useCallback(
+    ({ cycleWeek, scheduleMode }) => {
+      setAppState((prev) => {
+        const rebuiltWeekDays = buildFullWeekChecklist({ cycleWeek, scheduleMode });
+        return {
+          ...prev,
+          cycleWeek,
+          scheduleMode,
+          weeks: {
+            ...(prev.weeks || {}),
+            [selectedMonday]: {
+              monday: selectedMonday,
+              cycleWeek,
+              scheduleMode,
+              days:
+                cycleWeek !== prev.cycleWeek
+                  ? rebuiltWeekDays
+                  : prev.weeks?.[selectedMonday]?.days || rebuiltWeekDays
+            }
+          }
+        };
+      });
     },
     [selectedMonday]
   );
@@ -105,7 +191,7 @@ export default function App() {
     [showToast]
   );
 
-  // Timer actions
+  // Workout Timer
   const handleStartTimer = useCallback(
     ({ cardId, dayKey, dateStr, cardTitle }) => {
       const wkMonday = getMondayOfDate(dateStr);
@@ -206,14 +292,15 @@ export default function App() {
           }
         };
       });
-      showToast(`完成！已自动记录 ${actualMinutes} 分钟`);
+      showToast(`已完成并自动记入 ${actualMinutes} 分钟`);
     },
     [showToast]
   );
 
   const handleImportBackup = useCallback(
     (obj) => {
-      const backup = obj?.yani_fit_v2_backup || obj?.yani_fit_backup || obj;
+      const backup =
+        obj?.yani_fit_v3_backup || obj?.yani_fit_v2_backup || obj?.yani_fit_backup || obj;
       if (backup && (backup.weeks || backup.weights || backup.dietLogs)) {
         setAppState((prev) => ({
           ...prev,
@@ -229,15 +316,15 @@ export default function App() {
 
   const showTopCalendar = activeTab === 'schedule' || activeTab === 'diet';
   const dayWeightEntry = (appState.weights || []).find((w) => w.date === selectedDate);
+  const currentDiet = getDietForDate(appState, selectedDate);
 
   return (
     <div className={`ios-app-shell ${appState.activeTimer ? 'with-timer' : ''}`}>
-      {/* Sticky iOS Header + Optional Apple Calendar Strip */}
       <header className="ios-sticky-top">
         <div className="ios-brand-row">
           <div className="ios-brand-left">
             <span className="ios-logo-dot" />
-            <span className="ios-app-name">Yani Fit</span>
+            <span className="ios-app-name">Yani Fit · 专属私教跟做版</span>
           </div>
 
           <button
@@ -260,14 +347,22 @@ export default function App() {
         )}
       </header>
 
-      {/* Main Single-Screen Content */}
       <main className="ios-main-area">
         {activeTab === 'schedule' && (
           <ScheduleView
             selectedDate={selectedDate}
             onSelectDate={setSelectedDate}
             weekDaysData={currentWeekObj.days}
+            cycleWeek={appState.cycleWeek || 1}
+            scheduleMode={appState.scheduleMode || 'morning'}
+            onChangeCycleSettings={handleChangeCycleSettings}
             onUpdateWeekDays={handleUpdateWeekDays}
+            onToggleStepEffects={handleToggleStepEffects}
+            dayWeightEntry={dayWeightEntry}
+            weightUnit={appState.weightUnit || 'jin'}
+            onChangeWeightUnit={(u) => setAppState((p) => ({ ...p, weightUnit: u }))}
+            onUpsertWeight={handleUpsertWeight}
+            dietData={currentDiet}
             onHoverDropDayChange={setHoverDropDayKey}
             onStartTimer={handleStartTimer}
             activeTimer={appState.activeTimer}
@@ -286,10 +381,10 @@ export default function App() {
           <DietView
             selectedDate={selectedDate}
             onSelectDate={setSelectedDate}
-            dietData={getDietForDate(appState, selectedDate)}
+            dietData={currentDiet}
             onUpdateDiet={handleUpdateDiet}
             dayWeightEntry={dayWeightEntry}
-            weightUnit={appState.weightUnit || 'kg'}
+            weightUnit={appState.weightUnit || 'jin'}
             onChangeWeightUnit={(u) => setAppState((p) => ({ ...p, weightUnit: u }))}
             onUpsertWeight={handleUpsertWeight}
             showToast={showToast}
@@ -299,7 +394,7 @@ export default function App() {
         {activeTab === 'weight' && (
           <WeightView
             weights={appState.weights || []}
-            weightUnit={appState.weightUnit || 'kg'}
+            weightUnit={appState.weightUnit || 'jin'}
             onChangeWeightUnit={(u) => setAppState((p) => ({ ...p, weightUnit: u }))}
             onUpsertWeight={handleUpsertWeight}
             onDeleteWeight={handleDeleteWeight}
@@ -326,15 +421,14 @@ export default function App() {
         onCancel={() => setAppState((p) => ({ ...p, activeTimer: null }))}
       />
 
-      {/* Clean 4-Tab iOS Bottom Bar */}
       <nav className="ios-tabbar">
         <button
           type="button"
           className={`ios-tab-item ${activeTab === 'schedule' ? 'active' : ''}`}
           onClick={() => setActiveTab('schedule')}
         >
-          <Calendar size={21} />
-          <span>今日运动</span>
+          <CheckSquare size={21} />
+          <span>今日跟做</span>
         </button>
 
         <button
@@ -352,7 +446,7 @@ export default function App() {
           onClick={() => setActiveTab('weight')}
         >
           <Scale size={21} />
-          <span>体重曲线</span>
+          <span>体重腰围</span>
         </button>
 
         <button

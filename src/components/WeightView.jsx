@@ -216,7 +216,7 @@ export default function WeightView({
           onClick={() => setShowMeasure((v) => !v)}
         >
           <span>
-            <Ruler size={14} /> 记录腰围 / 胸围 / 臀围 / 腿围（选填）
+            <Ruler size={14} /> 记录腰围 / 胸围 / 臂围 / 臀围（每周日测一次最准）
           </span>
           {showMeasure ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
@@ -228,7 +228,7 @@ export default function WeightView({
               step="0.1"
               inputMode="decimal"
               className="ios-input"
-              placeholder="腰围 (cm)"
+              placeholder="肚脐腰围 (cm)"
               value={waistCm}
               onChange={(e) => setWaistCm(e.target.value)}
             />
@@ -246,18 +246,18 @@ export default function WeightView({
               step="0.1"
               inputMode="decimal"
               className="ios-input"
-              placeholder="臀围 (cm)"
-              value={hipCm}
-              onChange={(e) => setHipCm(e.target.value)}
+              placeholder="上臂最粗处围 (cm)"
+              value={thighCm}
+              onChange={(e) => setThighCm(e.target.value)}
             />
             <input
               type="number"
               step="0.1"
               inputMode="decimal"
               className="ios-input"
-              placeholder="大腿围 (cm)"
-              value={thighCm}
-              onChange={(e) => setThighCm(e.target.value)}
+              placeholder="臀围 (cm)"
+              value={hipCm}
+              onChange={(e) => setHipCm(e.target.value)}
             />
           </div>
         )}

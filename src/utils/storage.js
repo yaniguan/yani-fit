@@ -1,15 +1,15 @@
-import { buildDefaultWeekDays } from './workoutCatalog';
+import { buildFullWeekChecklist } from './planEngine';
 import { getMondayOfDate, toDateStr, uid, WEEKDAY_KEYS } from './dateUtils';
 
-const STORAGE_KEY = 'yani_fit_v2_state';
+const STORAGE_KEY = 'yani_fit_v3_coach_state';
 
 export function emptyDayDiet() {
   return {
     waterMl: 0,
-    waterGoalMl: 2000,
-    beefPortions: 0, // 1份 ≈ 100g 掌心大小熟牛肉
-    eggsCount: 0,    // 颗
-    vegPortions: 0,  // 拳头份数
+    waterGoalMl: 2300,
+    beefPortions: 0,
+    eggsCount: 0,
+    vegPortions: 0,
     meals: {
       breakfast: '',
       lunch: '',
@@ -25,14 +25,18 @@ export function createInitialState() {
   const currentMonday = getMondayOfDate(today);
 
   return {
-    version: 2,
-    weightUnit: 'kg', // 'kg' | 'jin' | 'lbs'
-    exerciseUnit: 'lbs',
+    version: 3,
+    cycleWeek: 1, // 1..12 (12周减脂周期)
+    scheduleMode: 'morning', // 'morning' (上午去健身房) | 'evening' (傍晚去健身房)
+    weightUnit: 'jin', // 'jin' | 'kg' | 'lbs' (默认斤，同时双显kg)
+    exerciseUnit: 'lbs', // Equinox 器械默认 lbs
     customTemplateDays: null,
     weeks: {
       [currentMonday]: {
         monday: currentMonday,
-        days: buildDefaultWeekDays()
+        cycleWeek: 1,
+        scheduleMode: 'morning',
+        days: buildFullWeekChecklist({ cycleWeek: 1, scheduleMode: 'morning' })
       }
     },
     dietLogs: {},
@@ -46,7 +50,7 @@ export function cloneWeekDays(templateDays) {
   WEEKDAY_KEYS.forEach((k) => {
     out[k] = (templateDays[k] || []).map((card) => ({
       ...card,
-      id: uid('card'),
+      id: uid('step'),
       completed: false,
       completedAt: null
     }));
@@ -58,11 +62,16 @@ export function ensureWeekData(state, mondayStr) {
   if (state.weeks && state.weeks[mondayStr]) {
     return state.weeks[mondayStr];
   }
+  const cw = state.cycleWeek || 1;
+  const sm = state.scheduleMode || 'morning';
   const baseDays = state.customTemplateDays
     ? cloneWeekDays(state.customTemplateDays)
-    : buildDefaultWeekDays();
+    : buildFullWeekChecklist({ cycleWeek: cw, scheduleMode: sm });
+
   return {
     monday: mondayStr,
+    cycleWeek: cw,
+    scheduleMode: sm,
     days: baseDays
   };
 }
@@ -84,7 +93,18 @@ export function loadAppState() {
       navigator.storage.persist().catch(() => {});
     }
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
+    if (!raw) {
+      // Carry over weights if user recorded any in v2
+      const v2Raw = localStorage.getItem('yani_fit_v2_state');
+      const init = createInitialState();
+      if (v2Raw) {
+        const v2 = JSON.parse(v2Raw);
+        if (Array.isArray(v2?.weights) && v2.weights.length > 0) {
+          init.weights = v2.weights;
+        }
+      }
+      return init;
+    }
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return createInitialState();
     return {
@@ -100,7 +120,7 @@ export function saveAppState(state) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Ignore quota errors
+    // Ignore storage errors
   }
 }
 

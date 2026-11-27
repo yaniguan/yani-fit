@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   GripVertical,
   HelpCircle,
-  Lightbulb,
+  Moon,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
-  Timer,
+  Sparkles,
+  Sun,
+  Sunset,
   Trash2,
   X
 } from 'lucide-react';
@@ -17,27 +18,95 @@ import {
   WEEKDAY_KEYS,
   WEEKDAY_LABELS,
   addDays,
-  parseLocalDate
+  parseLocalDate,
+  uid
 } from '../utils/dateUtils';
+import { PILLAR_META } from '../utils/workoutCatalog';
 import {
-  DAILY_RECOMMENDED_COMBOS,
-  GOLDEN_FORMULA_TIPS,
-  PILLAR_META,
-  createScheduleCardFromCatalog
-} from '../utils/workoutCatalog';
+  CYCLE_PHASES,
+  MEAL_ROTATION_POOL,
+  WEEKLY_COACH_WORKOUTS,
+  buildFullDayChecklist,
+  getPhaseByWeekNum
+} from '../utils/planEngine';
+import { convertFromKg, convertToKg, unitLabel } from '../utils/storage';
 import AddWorkoutSheet from './AddWorkoutSheet';
 import ExerciseGuideSheet from './ExerciseGuideSheet';
 
 function getDayKeyFromDate(dateStr) {
-  const jsDay = parseLocalDate(dateStr).getDay(); // 0=Sun..6=Sat
+  const jsDay = parseLocalDate(dateStr).getDay();
   return jsDay === 0 ? 'sun' : WEEKDAY_KEYS[jsDay - 1];
+}
+
+function getStepStyle(card) {
+  if (card.stepType === 'meal') {
+    return {
+      badge:
+        card.mealSlot === 'breakfast'
+          ? '🌅 营养早餐'
+          : card.mealSlot === 'lunch'
+            ? '☀️ 减脂午餐'
+            : '🌙 轻盈晚餐',
+      color: '#16A34A',
+      bg: '#DCFCE7',
+      borderLeft: '#22C55E'
+    };
+  }
+  if (card.stepType === 'wakeup') {
+    return {
+      badge: '⚖️ 晨起唤醒',
+      color: '#0284C7',
+      bg: '#E0F2FE',
+      borderLeft: '#0EA5E9'
+    };
+  }
+  if (card.stepType === 'habit') {
+    return {
+      badge: '💧 补水体态',
+      color: '#0284C7',
+      bg: '#E0F2FE',
+      borderLeft: '#38BDF8'
+    };
+  }
+  if (card.stepType === 'commute') {
+    return {
+      badge: '🚶‍♀️ 步行通勤',
+      color: '#D97706',
+      bg: '#FEF3C7',
+      borderLeft: '#F59E0B'
+    };
+  }
+  if (card.stepType === 'sleep') {
+    return {
+      badge: '🛌 护胸好眠',
+      color: '#7C3AED',
+      bg: '#F3E8FF',
+      borderLeft: '#8B5CF6'
+    };
+  }
+  const pm = PILLAR_META[card.pillar] || PILLAR_META.anaerobic;
+  return {
+    badge: `${pm.emoji} ${pm.short}`,
+    color: pm.color,
+    bg: pm.bg,
+    borderLeft: pm.color
+  };
 }
 
 export default function ScheduleView({
   selectedDate,
   onSelectDate,
   weekDaysData,
+  cycleWeek,
+  scheduleMode,
+  onChangeCycleSettings,
   onUpdateWeekDays,
+  onToggleStepEffects,
+  dayWeightEntry,
+  weightUnit,
+  onChangeWeightUnit,
+  onUpsertWeight,
+  dietData,
   onHoverDropDayChange,
   onStartTimer,
   activeTimer,
@@ -48,63 +117,54 @@ export default function ScheduleView({
   const dayKey = getDayKeyFromDate(selectedDate);
   const dayLabel = WEEKDAY_LABELS[dayKey]?.short || '今天';
   const cards = weekDaysData?.[dayKey] || [];
+  const phaseInfo = getPhaseByWeekNum(cycleWeek);
+  const coachDayMeta = WEEKLY_COACH_WORKOUTS[dayKey] || WEEKLY_COACH_WORKOUTS.mon;
 
   const [expandedId, setExpandedId] = useState(null);
   const [showAddSheet, setShowAddSheet] = useState(false);
-  const [addDefaultPillar, setAddDefaultPillar] = useState('anaerobic');
-  const [guideTarget, setGuideTarget] = useState(null); // { catalogId, card }
-  const [showFormulaModal, setShowFormulaModal] = useState(false);
+  const [guideTarget, setGuideTarget] = useState(null);
+  const [showCycleModal, setShowCycleModal] = useState(false);
+  const [morningWeightInput, setMorningWeightInput] = useState('');
   const [dragUI, setDragUI] = useState(null);
 
   const listRef = useRef(null);
   const dragRef = useRef(null);
-  const touchSwipeRef = useRef(null);
+  const swipeRef = useRef(null);
 
-  // Day breakdown by 無氧 / 有氧 / 拉伸
-  const summary = useMemo(() => {
-    const res = {
-      anaerobic: 0,
-      aerobic: 0,
-      stretch: 0,
-      totalMin: 0,
-      doneCount: 0,
-      totalCount: cards.length
-    };
-    cards.forEach((c) => {
-      const m = Number(c.durationMin) || 0;
-      const p = res[c.pillar] !== undefined ? c.pillar : 'anaerobic';
-      res[p] += m;
-      res.totalMin += m;
-      if (c.completed) res.doneCount += 1;
-    });
-    return res;
+  useEffect(() => {
+    if (dayWeightEntry) {
+      setMorningWeightInput(String(convertFromKg(dayWeightEntry.weightKg, weightUnit)));
+    } else {
+      setMorningWeightInput('');
+    }
+  }, [dayWeightEntry, weightUnit, selectedDate]);
+
+  const progress = useMemo(() => {
+    const total = cards.length;
+    const done = cards.filter((c) => c.completed).length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, pct };
   }, [cards]);
 
-  // Horizontal swipe left/right to switch previous/next day (Apple Calendar feel)
+  // Swipe left/right to switch date
   const handleTouchStart = (e) => {
     if (dragRef.current) return;
     const t = e.touches?.[0];
-    if (!t) return;
-    touchSwipeRef.current = { x: t.clientX, y: t.clientY };
+    if (t) swipeRef.current = { x: t.clientX, y: t.clientY };
   };
 
   const handleTouchEnd = (e) => {
-    if (!touchSwipeRef.current || dragRef.current) return;
+    if (!swipeRef.current || dragRef.current) return;
     const t = e.changedTouches?.[0];
     if (!t) return;
-    const dx = t.clientX - touchSwipeRef.current.x;
-    const dy = t.clientY - touchSwipeRef.current.y;
-    touchSwipeRef.current = null;
+    const dx = t.clientX - swipeRef.current.x;
+    const dy = t.clientY - swipeRef.current.y;
+    swipeRef.current = null;
     if (Math.abs(dx) > 68 && Math.abs(dy) < 42) {
-      if (dx < 0) {
-        onSelectDate(addDays(selectedDate, 1));
-      } else {
-        onSelectDate(addDays(selectedDate, -1));
-      }
+      onSelectDate(addDays(selectedDate, dx < 0 ? 1 : -1));
     }
   };
 
-  // Card mutations
   const updateDayCards = (nextList) => {
     onUpdateWeekDays({
       ...weekDaysData,
@@ -112,19 +172,74 @@ export default function ScheduleView({
     });
   };
 
-  const handleToggleDone = (cardId, e) => {
-    e.stopPropagation();
-    const next = cards.map((c) => {
-      if (c.id !== cardId) return c;
-      const completed = !c.completed;
-      if (completed && navigator.vibrate) navigator.vibrate(12);
-      return {
-        ...c,
-        completed,
-        completedAt: completed ? new Date().toISOString() : null
-      };
-    });
+  // Toggle step completion + auto-sync water / beef / eggs / veggies!
+  const handleToggleDone = (card, e) => {
+    e?.stopPropagation();
+    const nextCompleted = !card.completed;
+    if (nextCompleted && navigator.vibrate) navigator.vibrate(14);
+
+    const next = cards.map((c) =>
+      c.id === card.id
+        ? {
+            ...c,
+            completed: nextCompleted,
+            completedAt: nextCompleted ? new Date().toISOString() : null
+          }
+        : c
+    );
     updateDayCards(next);
+    onToggleStepEffects?.(selectedDate, card, nextCompleted);
+  };
+
+  // Rotate meal option ("🔄 换菜谱")
+  const handleSwapMeal = (card, e) => {
+    e.stopPropagation();
+    const slot = card.mealSlot || 'lunch';
+    const pool = MEAL_ROTATION_POOL[slot] || MEAL_ROTATION_POOL.lunch;
+    const nextIdx = ((card.mealVariantIdx || 0) + 1) % pool.length;
+    const picked = pool[nextIdx];
+    const prefix =
+      slot === 'breakfast' ? '早餐：' : slot === 'lunch' ? '午餐：' : '晚餐：';
+
+    updateDayCards(
+      cards.map((c) =>
+        c.id === card.id
+          ? {
+              ...c,
+              mealVariantIdx: nextIdx,
+              title: `${prefix}${picked.title}`,
+              benefit: picked.detail,
+              autoFood: picked.autoFood
+            }
+          : c
+      )
+    );
+    showToast?.('已切换同热量营养食谱');
+  };
+
+  const handleQuickMorningWeightSave = (card, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const kg = convertToKg(morningWeightInput, weightUnit);
+    if (!kg || kg < 25 || kg > 300) {
+      showToast?.('请输入有效的体重数字');
+      return;
+    }
+    onUpsertWeight({
+      id: dayWeightEntry?.id || uid('w'),
+      date: selectedDate,
+      weightKg: kg,
+      note: dayWeightEntry?.note || '晨起空腹',
+      waistCm: dayWeightEntry?.waistCm || '',
+      chestCm: dayWeightEntry?.chestCm || '',
+      hipCm: dayWeightEntry?.hipCm || '',
+      thighCm: dayWeightEntry?.thighCm || ''
+    });
+    if (!card.completed) {
+      handleToggleDone(card);
+    } else {
+      showToast?.('已更新今日晨重');
+    }
   };
 
   const handlePatchCard = (cardId, patch) => {
@@ -133,48 +248,49 @@ export default function ScheduleView({
 
   const handleDeleteCard = (cardId) => {
     updateDayCards(cards.filter((c) => c.id !== cardId));
-    showToast?.('已删除该项运动');
+    showToast?.('已移除该项');
   };
 
   const handleMoveCardToDay = (cardId, targetDayKey) => {
     if (targetDayKey === dayKey) return;
     const moving = cards.find((c) => c.id === cardId);
     if (!moving) return;
-    const nextCurrent = cards.filter((c) => c.id !== cardId);
+    const nextCur = cards.filter((c) => c.id !== cardId);
     const nextDest = [...(weekDaysData[targetDayKey] || []), moving].sort((a, b) =>
       (a.plannedTime || '99:99').localeCompare(b.plannedTime || '99:99')
     );
     onUpdateWeekDays({
       ...weekDaysData,
-      [dayKey]: nextCurrent,
+      [dayKey]: nextCur,
       [targetDayKey]: nextDest
     });
     showToast?.(`已移至 ${WEEKDAY_LABELS[targetDayKey].short}`);
   };
 
-  const handleAddCard = (newCard) => {
-    const next = [...cards, newCard];
-    updateDayCards(next);
-    showToast?.(`已加入「${newCard.title}」`);
+  const handleSwitchScheduleMode = (newMode) => {
+    if (newMode === scheduleMode) return;
+    // Rebuild today's (or untouched) checklist with new time layout while preserving completed statuses where titles/types match
+    const rebuilt = buildFullDayChecklist({
+      dayKey,
+      cycleWeek,
+      scheduleMode: newMode
+    });
+    onChangeCycleSettings({ cycleWeek, scheduleMode: newMode });
+    updateDayCards(rebuilt);
+    showToast?.(
+      newMode === 'morning' ? '已切换为「上午去健身房」作息表' : '已切换为「傍晚去健身房」作息表'
+    );
   };
 
-  const handleResetRecommendedToday = () => {
-    const rec = DAILY_RECOMMENDED_COMBOS[dayKey] || DAILY_RECOMMENDED_COMBOS.mon;
-    const fresh = rec.items
-      .map((it) => createScheduleCardFromCatalog(it.id, it.time, it.dur))
-      .filter(Boolean);
+  const handleResetDayPlan = () => {
+    const fresh = buildFullDayChecklist({ dayKey, cycleWeek, scheduleMode });
     updateDayCards(fresh);
-    setShowFormulaModal(false);
-    showToast?.(`已填入${dayLabel}科学推荐组合`);
+    setShowCycleModal(false);
+    showToast?.(`已恢复${dayLabel}完整跟做计划`);
   };
 
-  // =========================================================
-  // Drag & Drop:
-  // 1) Up/Down within Today's Timeline to reorder
-  // 2) Drag UP onto Apple Calendar's Top Day Circles to move to another day!
-  // =========================================================
-  const evaluateDragPosition = (clientX, clientY, draggedCardId) => {
-    // Check if pointer is over any Apple Calendar day button [data-cal-day-key]
+  // Drag & Drop (within today + onto top Apple Calendar weekday circles)
+  const evaluateDragPosition = (clientX, clientY, draggedId) => {
     const dayBtns = Array.from(document.querySelectorAll('[data-cal-day-key]'));
     for (let i = 0; i < dayBtns.length; i += 1) {
       const r = dayBtns[i].getBoundingClientRect();
@@ -184,21 +300,22 @@ export default function ScheduleView({
         clientY >= r.top - 8 &&
         clientY <= r.bottom + 10
       ) {
-        const hoverKey = dayBtns[i].getAttribute('data-cal-day-key');
-        return { hoverDayKey: hoverKey, insertIndex: null };
+        return {
+          hoverDayKey: dayBtns[i].getAttribute('data-cal-day-key'),
+          insertIndex: null
+        };
       }
     }
 
-    // Otherwise compute insertion index within today's card list
     const container = listRef.current;
     if (!container) return { hoverDayKey: null, insertIndex: 0 };
-    const slotNodes = Array.from(
+    const nodes = Array.from(
       container.querySelectorAll('[data-timeline-card-id]')
-    ).filter((n) => n.getAttribute('data-timeline-card-id') !== draggedCardId);
+    ).filter((n) => n.getAttribute('data-timeline-card-id') !== draggedId);
 
-    let insertIndex = slotNodes.length;
-    for (let i = 0; i < slotNodes.length; i += 1) {
-      const r = slotNodes[i].getBoundingClientRect();
+    let insertIndex = nodes.length;
+    for (let i = 0; i < nodes.length; i += 1) {
+      const r = nodes[i].getBoundingClientRect();
       if (clientY < (r.top + r.bottom) / 2) {
         insertIndex = i;
         break;
@@ -251,21 +368,19 @@ export default function ScheduleView({
       setDragUI(null);
       onHoverDropDayChange?.(null);
 
-      // Case 1: Dropped onto another weekday circle in the Apple Calendar top bar!
       if (d.hoverDayKey && d.hoverDayKey !== dayKey) {
-        const nextCurrent = cards.filter((c) => c.id !== d.card.id);
+        const nextCur = cards.filter((c) => c.id !== d.card.id);
         const nextDest = [...(weekDaysData[d.hoverDayKey] || []), d.card];
         onUpdateWeekDays({
           ...weekDaysData,
-          [dayKey]: nextCurrent,
+          [dayKey]: nextCur,
           [d.hoverDayKey]: nextDest
         });
-        if (navigator.vibrate) navigator.vibrate(16);
+        if (navigator.vibrate) navigator.vibrate(15);
         showToast?.(`已移至 ${WEEKDAY_LABELS[d.hoverDayKey].short}`);
         return;
       }
 
-      // Case 2: Reordered within today
       if (
         d.insertIndex !== null &&
         d.insertIndex !== undefined &&
@@ -279,7 +394,6 @@ export default function ScheduleView({
             ...weekDaysData,
             [dayKey]: arr
           });
-          if (navigator.vibrate) navigator.vibrate(12);
         }
       }
     };
@@ -294,11 +408,7 @@ export default function ScheduleView({
     };
   }, [cards, dayKey, weekDaysData, onUpdateWeekDays, onHoverDropDayChange, showToast]);
 
-  const openPickerForPillar = (pillarKey) => {
-    setAddDefaultPillar(pillarKey);
-    setShowAddSheet(true);
-  };
-
+  const uLabel = unitLabel(weightUnit);
   const remainingForDrop = dragUI
     ? cards.filter((c) => c.id !== dragUI.card.id)
     : cards;
@@ -309,94 +419,75 @@ export default function ScheduleView({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Today's Modular Combo Summary Card */}
-      <div className="combo-overview-card">
-        <div className="combo-overview-top">
-          <div>
-            <div className="combo-day-theme">
-              {DAILY_RECOMMENDED_COMBOS[dayKey]?.theme || '今日自由组合训练'}
-            </div>
-            <div className="combo-progress-line">
-              已完成 <strong>{summary.doneCount}</strong>/{summary.totalCount} 项 · 共约{' '}
-              <strong>{summary.totalMin}</strong> 分钟
-            </div>
-          </div>
-
+      {/* Coach Daily Focus & Progress Card */}
+      <div className="coach-hero-card">
+        <div className="coach-hero-top">
           <button
             type="button"
-            className="formula-tip-btn"
-            onClick={() => setShowFormulaModal(true)}
+            className="cycle-phase-pill"
+            onClick={() => setShowCycleModal(true)}
           >
-            <Lightbulb size={14} /> 搭配指南
+            <Sparkles size={13} />
+            <span>
+              第 {cycleWeek}/12 周 · {phaseInfo.shortName} (切换)
+            </span>
           </button>
+
+          <div className="mode-toggle-mini">
+            <button
+              type="button"
+              className={scheduleMode !== 'evening' ? 'active' : ''}
+              onClick={() => handleSwitchScheduleMode('morning')}
+            >
+              <Sun size={12} /> 上午练
+            </button>
+            <button
+              type="button"
+              className={scheduleMode === 'evening' ? 'active' : ''}
+              onClick={() => handleSwitchScheduleMode('evening')}
+            >
+              <Sunset size={12} /> 傍晚练
+            </button>
+          </div>
         </div>
 
-        {/* Quick 3-Pillar Building Blocks (Tap to quickly add 无氧 / 有氧 / 拉伸!) */}
-        <div className="pillar-blocks-grid">
-          {(['anaerobic', 'aerobic', 'stretch']).map((pKey) => {
-            const m = PILLAR_META[pKey];
-            const mins = summary[pKey];
-            return (
-              <button
-                type="button"
-                key={pKey}
-                className="pillar-quick-card"
-                style={{ background: m.bg, borderColor: m.border }}
-                onClick={() => openPickerForPillar(pKey)}
-              >
-                <div className="pqc-top">
-                  <span className="pqc-emoji">{m.emoji}</span>
-                  <span className="pqc-add" style={{ color: m.color }}>
-                    +加{m.short}
-                  </span>
-                </div>
-                <div className="pqc-name" style={{ color: m.color }}>
-                  {m.short}
-                </div>
-                <div className="pqc-mins">{mins > 0 ? `${mins} 分钟` : '点击挑选'}</div>
-              </button>
-            );
-          })}
+        <div className="coach-day-headline">{coachDayMeta.dayTheme}</div>
+        <div className="coach-day-why">{coachDayMeta.coachWhy}</div>
+
+        {/* Progress Bar */}
+        <div className="coach-prog-row">
+          <div className="coach-prog-bar">
+            <div className="coach-prog-fill" style={{ width: `${progress.pct}%` }} />
+          </div>
+          <span className="coach-prog-txt">
+            今日已 Check <strong>{progress.done}</strong>/{progress.total}
+          </span>
+        </div>
+
+        {/* Live Daily Snapshot Pills */}
+        <div className="coach-live-pills">
+          <span>💧 饮水 {dietData?.waterMl || 0}/{phaseInfo.waterTargetMl}ml</span>
+          <span>🥩 牛肉 {dietData?.beefPortions || 0}份</span>
+          <span>🥚 鸡蛋 {dietData?.eggsCount || 0}颗</span>
+          <span>🥦 蔬菜 {dietData?.vegPortions || 0}份</span>
         </div>
       </div>
 
-      {/* Apple Calendar Style Single-Day Timeline */}
+      {/* Step-by-Step Brainless Checklist */}
       <div className="timeline-header-bar">
-        <span className="timeline-title">{dayLabel}日程安排</span>
-        <span className="timeline-hint">按住 ⠿ 可排序或拖到顶部星期换天</span>
+        <span className="timeline-title">从早到晚无脑跟做清单</span>
+        <span className="timeline-hint">做完一项打勾一项 ✓</span>
       </div>
 
       <div className="apple-timeline-list" ref={listRef}>
-        {cards.length === 0 && (
-          <div className="empty-day-card">
-            <p className="empty-day-title">今天还没有安排运动</p>
-            <p className="empty-day-sub">
-              点击上方「+加无氧 / +加有氧 / +加拉伸」自由组合，或一键加载推荐方案
-            </p>
-            <div className="empty-day-btns">
-              <button
-                type="button"
-                className="ios-primary-btn"
-                onClick={() => openPickerForPillar('anaerobic')}
-              >
-                <Plus size={16} /> 自由挑选运动
-              </button>
-              <button
-                type="button"
-                className="ios-secondary-btn"
-                onClick={handleResetRecommendedToday}
-              >
-                ✨ 填入推荐组合
-              </button>
-            </div>
-          </div>
-        )}
-
         {cards.map((card, idx) => {
-          const meta = PILLAR_META[card.pillar] || PILLAR_META.anaerobic;
+          const styleMeta = getStepStyle(card);
           const isExpanded = expandedId === card.id;
           const isDraggingThis = dragUI?.card.id === card.id;
           const isTimerRunning = activeTimer?.cardId === card.id;
+          const isMeal = card.stepType === 'meal';
+          const isWorkout = card.stepType === 'workout';
+          const isWakeup = card.stepType === 'wakeup';
 
           const remIdx = remainingForDrop.findIndex((rc) => rc.id === card.id);
           const showDropBefore =
@@ -421,17 +512,19 @@ export default function ScheduleView({
                   isDraggingThis ? 'is-dragging' : ''
                 }`}
               >
-                {/* Left Apple Calendar Time Column */}
+                {/* Left Time Column */}
                 <div className="timeline-time-col">
-                  <span className="tl-time-txt">{card.plannedTime || '10:00'}</span>
-                  <span className="tl-dur-txt">{card.durationMin}m</span>
+                  <span className="tl-time-txt">{card.plannedTime || '08:00'}</span>
+                  {card.durationMin > 0 && (
+                    <span className="tl-dur-txt">{card.durationMin}m</span>
+                  )}
                   <div className="tl-vert-line" />
                 </div>
 
-                {/* Right Event Card */}
+                {/* Right Step Card */}
                 <div
                   className={`tl-event-card ${isTimerRunning ? 'timer-glow' : ''}`}
-                  style={{ borderLeftColor: meta.color }}
+                  style={{ borderLeftColor: styleMeta.borderLeft }}
                 >
                   <div
                     className="tl-card-face"
@@ -440,8 +533,8 @@ export default function ScheduleView({
                     <button
                       type="button"
                       className={`ios-check-btn ${card.completed ? 'checked' : ''}`}
-                      onClick={(e) => handleToggleDone(card.id, e)}
-                      aria-label={card.completed ? '取消完成' : '标记完成'}
+                      onClick={(e) => handleToggleDone(card, e)}
+                      aria-label={card.completed ? '取消打卡' : '打卡完成'}
                     >
                       {card.completed && <Check size={15} strokeWidth={3} />}
                     </button>
@@ -450,9 +543,9 @@ export default function ScheduleView({
                       <div className="tl-badges-line">
                         <span
                           className="tl-pillar-badge"
-                          style={{ color: meta.color, background: meta.bg }}
+                          style={{ color: styleMeta.color, background: styleMeta.bg }}
                         >
-                          {meta.emoji} {meta.short}
+                          {styleMeta.badge}
                         </span>
                         {card.spec && <span className="tl-spec-txt">{card.spec}</span>}
                         {card.weightLog && (
@@ -468,34 +561,78 @@ export default function ScheduleView({
                     </div>
 
                     <div className="tl-card-actions">
-                      <button
-                        type="button"
-                        className="tl-how-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setGuideTarget({
-                            catalogId: card.catalogId,
-                            card
-                          });
-                        }}
-                      >
-                        <HelpCircle size={14} />
-                        <span>图解</span>
-                      </button>
+                      {isMeal && (
+                        <button
+                          type="button"
+                          className="tl-how-btn swap"
+                          onClick={(e) => handleSwapMeal(card, e)}
+                          title="换个同热量食谱"
+                        >
+                          <RefreshCw size={13} />
+                          <span>换菜</span>
+                        </button>
+                      )}
+
+                      {isWorkout && (
+                        <button
+                          type="button"
+                          className="tl-how-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setGuideTarget({
+                              catalogId: card.catalogId,
+                              card
+                            });
+                          }}
+                        >
+                          <HelpCircle size={14} />
+                          <span>图解</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
                         className="tl-drag-grip"
                         onPointerDown={(e) => handleDragStart(e, idx, card)}
                         onClick={(e) => e.stopPropagation()}
-                        aria-label="拖拽调整"
+                        aria-label="拖拽排序"
                       >
                         <GripVertical size={18} />
                       </button>
                     </div>
                   </div>
 
-                  {/* Clean Expanded Controls */}
+                  {/* Inline Morning Weight Quick Box right on Step 1! */}
+                  {isWakeup && (
+                    <form
+                      className="wakeup-inline-weight"
+                      onClick={(e) => e.stopPropagation()}
+                      onSubmit={(e) => handleQuickMorningWeightSave(card, e)}
+                    >
+                      <input
+                        type="number"
+                        step="0.1"
+                        inputMode="decimal"
+                        placeholder={`顺手填晨重 (${uLabel})`}
+                        value={morningWeightInput}
+                        onChange={(e) => setMorningWeightInput(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className=" wakeup-unit-btn"
+                        onClick={() =>
+                          onChangeWeightUnit(weightUnit === 'jin' ? 'kg' : 'jin')
+                        }
+                      >
+                        {uLabel}
+                      </button>
+                      <button type="submit" className="wakeup-save-btn">
+                        {dayWeightEntry ? '已记✓' : '记体重'}
+                      </button>
+                    </form>
+                  )}
+
+                  {/* Expanded Controls */}
                   {isExpanded && (
                     <div className="tl-card-drawer">
                       <div className="tl-drawer-row">
@@ -503,7 +640,7 @@ export default function ScheduleView({
                           <label>时间</label>
                           <input
                             type="time"
-                            value={card.plannedTime || '10:00'}
+                            value={card.plannedTime || '08:00'}
                             onChange={(e) =>
                               handlePatchCard(card.id, { plannedTime: e.target.value })
                             }
@@ -526,7 +663,7 @@ export default function ScheduleView({
                             >
                               -5
                             </button>
-                            <span>{card.durationMin || 15}</span>
+                            <span>{card.durationMin || 10}</span>
                             <button
                               type="button"
                               onClick={() =>
@@ -540,37 +677,54 @@ export default function ScheduleView({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          className={`tl-timer-btn ${isTimerRunning ? 'running' : ''}`}
-                          onClick={() =>
-                            onStartTimer({
-                              cardId: card.id,
-                              dayKey,
-                              dateStr: selectedDate,
-                              cardTitle: card.title
-                            })
-                          }
-                        >
-                          <Play size={13} />
-                          {isTimerRunning ? '计时中' : '开始计时'}
-                        </button>
+                        {(isWorkout || card.stepType === 'commute') && (
+                          <button
+                            type="button"
+                            className={`tl-timer-btn ${isTimerRunning ? 'running' : ''}`}
+                            onClick={() =>
+                              onStartTimer({
+                                cardId: card.id,
+                                dayKey,
+                                dateStr: selectedDate,
+                                cardTitle: card.title
+                              })
+                            }
+                          >
+                            <Play size={13} />
+                            {isTimerRunning ? '计时中' : '开始计时'}
+                          </button>
+                        )}
                       </div>
 
-                      {card.pillar === 'anaerobic' && (
+                      {/* Edit meal text or workout weight freely */}
+                      {isMeal ? (
                         <div className="tl-weight-input-row">
                           <input
                             type="text"
-                            placeholder={`记录器械重量/组数（选填，如 20 ${exerciseUnit} × 12次）`}
-                            value={card.weightLog || ''}
+                            placeholder="如果今天吃了别的，可直接修改内容..."
+                            value={card.title}
                             onChange={(e) =>
-                              handlePatchCard(card.id, { weightLog: e.target.value })
+                              handlePatchCard(card.id, { title: e.target.value })
                             }
                           />
-                          <button type="button" onClick={onToggleExerciseUnit}>
-                            {exerciseUnit}
-                          </button>
                         </div>
+                      ) : (
+                        isWorkout &&
+                        card.pillar === 'anaerobic' && (
+                          <div className="tl-weight-input-row">
+                            <input
+                              type="text"
+                              placeholder={`记录器械重量（选填，如 20 ${exerciseUnit} × 12次）`}
+                              value={card.weightLog || ''}
+                              onChange={(e) =>
+                                handlePatchCard(card.id, { weightLog: e.target.value })
+                              }
+                            />
+                            <button type="button" onClick={onToggleExerciseUnit}>
+                              {exerciseUnit}
+                            </button>
+                          </div>
+                        )
                       )}
 
                       <div className="tl-drawer-footer">
@@ -608,17 +762,15 @@ export default function ScheduleView({
         })}
       </div>
 
-      {cards.length > 0 && (
-        <button
-          type="button"
-          className="bottom-dashed-add-btn"
-          onClick={() => openPickerForPillar('anaerobic')}
-        >
-          <Plus size={16} /> 继续添加运动（无氧 / 有氧 / 拉伸）
-        </button>
-      )}
+      <button
+        type="button"
+        className="bottom-dashed-add-btn"
+        onClick={() => setShowAddSheet(true)}
+      >
+        <Plus size={16} /> 额外添加运动或自定义事项
+      </button>
 
-      {/* Dragging Floating Card */}
+      {/* Dragging Ghost */}
       {dragUI && (
         <div
           className="ios-drag-ghost"
@@ -631,23 +783,30 @@ export default function ScheduleView({
           <div className="ghost-badge">
             {dragUI.hoverDayKey
               ? `松手移至 ${WEEKDAY_LABELS[dragUI.hoverDayKey]?.short}`
-              : '上下拖动调整顺序（或拖到顶部星期换天）'}
+              : '上下拖动调整时间顺序'}
           </div>
           <div className="ghost-title">{dragUI.card.title}</div>
         </div>
       )}
 
-      {/* Add Workout Sheet */}
+      {/* Add Extra Workout / Item Sheet */}
       <AddWorkoutSheet
         isOpen={showAddSheet}
         onClose={() => setShowAddSheet(false)}
         dayLabel={dayLabel}
-        defaultPillar={addDefaultPillar}
-        onAddCard={handleAddCard}
+        defaultPillar="anaerobic"
+        onAddCard={(newCard) => {
+          updateDayCards(
+            [...cards, { ...newCard, stepType: 'workout' }].sort((a, b) =>
+              (a.plannedTime || '99:99').localeCompare(b.plannedTime || '99:99')
+            )
+          );
+          showToast?.(`已加入「${newCard.title}」`);
+        }}
         onOpenGuide={(cid) => setGuideTarget({ catalogId: cid, card: null })}
       />
 
-      {/* Visual Exercise Guide Sheet */}
+      {/* Exercise Guide Sheet */}
       {guideTarget && (
         <ExerciseGuideSheet
           catalogId={guideTarget.catalogId}
@@ -656,50 +815,90 @@ export default function ScheduleView({
         />
       )}
 
-      {/* Golden Formula Explanation Modal */}
-      {showFormulaModal && (
-        <div className="ios-backdrop" onClick={() => setShowFormulaModal(false)}>
-          <div className="ios-sheet" onClick={(e) => e.stopPropagation()}>
+      {/* 12-Week Cycle & Coach Settings Modal */}
+      {showCycleModal && (
+        <div className="ios-backdrop" onClick={() => setShowCycleModal(false)}>
+          <div className="ios-sheet tall" onClick={(e) => e.stopPropagation()}>
             <div className="ios-sheet-grabber" />
             <div className="sheet-head-row">
               <div>
-                <h3 className="ios-sheet-title">{GOLDEN_FORMULA_TIPS.title}</h3>
-                <p className="ios-sheet-sub">科学减脂、改善体态且不伤腰膝</p>
+                <h3 className="ios-sheet-title">12 周健康减脂周期计划</h3>
+                <p className="ios-sheet-sub">
+                  每日目标：{phaseInfo.calorieTarget} · 蛋白质 {phaseInfo.proteinTarget} · 饮水{' '}
+                  {phaseInfo.waterTargetMl}ml
+                </p>
               </div>
               <button
                 className="ios-close-circle"
-                onClick={() => setShowFormulaModal(false)}
+                onClick={() => setShowCycleModal(false)}
               >
                 <X size={18} />
               </button>
             </div>
 
             <div className="ios-sheet-scroll">
-              <div className="formula-banner-box">{GOLDEN_FORMULA_TIPS.formula}</div>
+              <label className="ios-field-label" style={{ display: 'block', marginBottom: 8 }}>
+                选择你当前处于第几周（自动调整有氧时长与进阶强度）：
+              </label>
+              <div className="week-12-grid">
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((w) => (
+                  <button
+                    type="button"
+                    key={w}
+                    className={`week-num-btn ${cycleWeek === w ? 'active' : ''}`}
+                    onClick={() =>
+                      onChangeCycleSettings({ cycleWeek: w, scheduleMode })
+                    }
+                  >
+                    第{w}周
+                  </button>
+                ))}
+              </div>
 
-              <div className="formula-reasons-list">
-                {GOLDEN_FORMULA_TIPS.reasons.map((r, i) => (
-                  <div key={i} className="formula-reason-card">
-                    <div className="fr-badge">{r.badge}</div>
-                    <p>{r.text}</p>
+              <div className="formula-reasons-list" style={{ marginTop: 14 }}>
+                {CYCLE_PHASES.map((p) => (
+                  <div
+                    key={p.phase}
+                    className={`formula-reason-card ${
+                      phaseInfo.phase === p.phase ? 'active-phase-card' : ''
+                    }`}
+                  >
+                    <div className="fr-badge">{p.name}</div>
+                    <p>{p.goal}</p>
+                    <p style={{ marginTop: 4, fontSize: 12, color: '#6b7280' }}>
+                      💡 {p.setsNote}
+                    </p>
                   </div>
                 ))}
+
+                <div className="formula-reason-card">
+                  <div className="fr-badge">
+                    <Moon size={13} style={{ verticalAlign: '-2px' }} /> 护胸止痛与告别手臂挤压要点
+                  </div>
+                  <p>
+                    1. <strong>运动必穿高支撑防震内衣</strong>（哪怕只是爬坡走）；
+                    <br />
+                    2. <strong>夜晚侧睡胸前抱长枕</strong>，把上方手臂搭在枕头上，胸口立刻不压不疼；
+                    <br />
+                    3. 随着前 4–6 周减重消脂 + 周一/周四开肩薄背训练，腋下胸侧变薄后，手臂自然下垂就会重新拥有舒适空间！
+                  </p>
+                </div>
               </div>
 
               <div className="formula-actions-stack">
                 <button
                   type="button"
                   className="ios-secondary-btn full-w"
-                  onClick={handleResetRecommendedToday}
+                  onClick={handleResetDayPlan}
                 >
-                  <RotateCcw size={15} /> 一键恢复{dayLabel}默认科学组合
+                  <RotateCcw size={15} /> 用第 {cycleWeek} 周标准重新生成{dayLabel}清单
                 </button>
                 <button
                   type="button"
                   className="ios-primary-btn full-w"
-                  onClick={() => setShowFormulaModal(false)}
+                  onClick={() => setShowCycleModal(false)}
                 >
-                  明白啦
+                  继续打卡
                 </button>
               </div>
             </div>

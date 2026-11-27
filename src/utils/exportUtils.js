@@ -75,7 +75,13 @@ export function collectPeriodRecords(state, startStr, endStr, onlySavedWeeks = f
   const totalCount = dailyItems.length;
   const completedCount = completedItems.length;
   const completionRate = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-  const totalMinutes = completedItems.reduce(
+
+  // Only count actual physical exercise & active walk commute toward exercise minutes
+  const isExerciseStep = (item) =>
+    !item.stepType || item.stepType === 'workout' || item.stepType === 'commute';
+
+  const completedWorkoutItems = completedItems.filter(isExerciseStep);
+  const totalMinutes = completedWorkoutItems.reduce(
     (acc, i) => acc + (Number(i.durationMin) || 0),
     0
   );
@@ -86,7 +92,7 @@ export function collectPeriodRecords(state, startStr, endStr, onlySavedWeeks = f
     aerobic: { count: 0, minutes: 0 },
     stretch: { count: 0, minutes: 0 }
   };
-  completedItems.forEach((item) => {
+  completedWorkoutItems.forEach((item) => {
     const p = byPillar[item.pillar] ? item.pillar : 'anaerobic';
     byPillar[p].count += 1;
     byPillar[p].minutes += Number(item.durationMin) || 0;
